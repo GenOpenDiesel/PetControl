@@ -54,4 +54,22 @@ jobs:
           Zbudowane przeciwko Paper 26.1.2 (Mojang-mapped, JDK 25).
 
           $(git log -1 --pretty=%B)" \
-            --target "${{ github.sha }}"
+            --target "${{ github.sha }}" \
+            --latest
+
+      # Drugi release: ten sam build, jar z folia-supported: true (zadanie foliaJar). Nie jest "latest".
+      - name: Create Folia release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.ver.outputs.version }}-build.${{ github.run_number }}"
+          JAR="build/libs/PetControl-${{ steps.ver.outputs.version }}-folia.jar"
+          gh release create "${TAG}-folia" \
+            "$JAR" \
+            --title "$TAG (Folia)" \
+            --notes "Wersja pod Folie (folia-supported: true), ten sam kod co $TAG.
+          Automatyczny release z commita ${{ github.sha }}.
+
+          $(git log -1 --pretty=%B)" \
+            --target "${{ github.sha }}" \
+            --latest=false
