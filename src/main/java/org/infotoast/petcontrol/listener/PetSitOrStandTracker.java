@@ -10,13 +10,12 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
-import org.bukkit.scheduler.BukkitTask;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.infotoast.petcontrol.PetControl;
 
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Pilnuje, czy oswojony zwierzak siadl lub wstal, i wysyla o tym PetSitOrStandEvent.
@@ -28,19 +27,23 @@ import java.util.UUID;
  */
 public class PetSitOrStandTracker implements Listener {
     // Stan siadania zmienia sie rzadko i nie ma na to wlasnego eventu, wiec dalej odpytujemy -
-    // ale 2 razy na sekunde i tylko po zwierzakach, a nie po calym swiecie.
+    // ale 2 razy na sekunde i tylko po zwierzakach, a nie po calym swiecie
+    // (kazdy zwierzak na swoim schedulerze encji - dziala tak samo na Paperze i na Folii).
     private static final long CHECK_INTERVAL_TICKS = 10L;
 
     private final PetControl plugin;
-    private final Map<UUID, Entity> trackedPets = new HashMap<>();
-    private final Map<UUID, Boolean> lastState = new HashMap<>();
-    private BukkitTask task;
+    // Folia: kazdy zwierzak ma wlasne zadanie na swoim schedulerze encji (watek jego regionu),
+    // wiec mapy sa wspolbiezne - dotykaja ich watki roznych regionow.
+    private final Map<UUID, ScheduledTask> trackedPets = new ConcurrentHashMap<>();
+    private final Map<UUID, Boolean> lastState = new ConcurrentHashMap<>();
+    private volatile boolean running = false;
 
     public PetSitOrStandTracker(PetControl plugin) {
         this.plugin = plugin;
     }
 
     public void start() {
+        running = true;
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
         // Przy /reload czesc encji jest juz w swiecie - zbieramy je raz, na starcie.
         for (World world : plugin.getServer().getWorlds()) {
@@ -48,15 +51,14 @@ public class PetSitOrStandTracker implements Listener {
                 trackIfPet(entity);
             }
         }
-        task = plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, CHECK_INTERVAL_TICKS, CHECK_INTERVAL_TICKS);
     }
 
     public void stop() {
-        if (task != null) {
-            task.cancel();
-            task = null;
-        }
+        running = false;
         HandlerList.unregisterAll(this);
+        for (ScheduledTask task : trackedPets.values()) {
+            task.cancel();
+        }
         trackedPets.clear();
         lastState.clear();
     }
@@ -69,14 +71,31 @@ public class PetSitOrStandTracker implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onEntityRemoveFromWorld(EntityRemoveFromWorldEvent event) {
         // Bez tego mapa stanu rosla w nieskonczonosc - kazdy zabity zwierzak zostawal w niej do restartu.
-        UUID uuid = event.getEntity().getUniqueId();
-        trackedPets.remove(uuid);
+        untrack(event.getEntity().getUniqueId());
+    }
+
+    private void untrack(UUID uuid) {
+        ScheduledTask task = trackedPets.remove(uuid);
+        if (task != null) {
+            task.cancel();
+        }
         lastState.remove(uuid);
     }
 
     private void trackIfPet(Entity entity) {
-        if (asTamable(entity) != null) {
-            trackedPets.put(entity.getUniqueId(), entity);
+        if (!running || asTamable(entity) == null) {
+            return;
+        }
+        UUID uuid = entity.getUniqueId();
+        // Zadanie konczy sie samo, gdy encja zniknie ze swiata; mapy sprzata onEntityRemoveFromWorld.
+        ScheduledTask task = entity.getScheduler().runAtFixedRate(plugin, t -> check(uuid, entity, t),
+                null, CHECK_INTERVAL_TICKS, CHECK_INTERVAL_TICKS);
+        if (task == null) {
+            return;
+        }
+        ScheduledTask previous = trackedPets.put(uuid, task);
+        if (previous != null && previous != task) {
+            previous.cancel();
         }
     }
 
@@ -87,39 +106,36 @@ public class PetSitOrStandTracker implements Listener {
         return (craftEntity.getHandleRaw() instanceof TamableAnimal tamable) ? tamable : null;
     }
 
-    public void tick() {
-        Iterator<Map.Entry<UUID, Entity>> iterator = trackedPets.entrySet().iterator();
-        while (iterator.hasNext()) {
-            Map.Entry<UUID, Entity> tracked = iterator.next();
-            Entity entity = tracked.getValue();
-            TamableAnimal tameable = asTamable(entity);
-            if (tameable == null || !entity.isValid()) {
-                iterator.remove();
-                lastState.remove(tracked.getKey());
-                continue;
+    private void check(UUID uuid, Entity entity, ScheduledTask self) {
+        TamableAnimal tameable = asTamable(entity);
+        if (tameable == null || !entity.isValid()) {
+            self.cancel();
+            // remove(key, value) - nie ruszamy zadania nowszej encji o tym samym UUID
+            if (trackedPets.remove(uuid, self)) {
+                lastState.remove(uuid);
             }
-            if (!tameable.isTame()) {
-                continue;
-            }
-
-            UUID uuid = tracked.getKey();
-            boolean current = tameable.isOrderedToSit();
-            Boolean previous = lastState.put(uuid, current);
-            if (previous != null && previous == current) {
-                continue;
-            }
-            if (previous == null && !current) {
-                // Pierwsze spotkanie ze stojacym zwierzakiem to nie jest zmiana stanu.
-                continue;
-            }
-
-            UUID ownerUUID = (tameable.getOwnerReference() != null) ? tameable.getOwnerReference().getUUID() : null;
-            if (ownerUUID == null) {
-                plugin.getLogger().warning("Failed to find owner for tamed animal with UUID: " + uuid);
-                continue;
-            }
-
-            plugin.getServer().getPluginManager().callEvent(new PetSitOrStandEvent(entity, ownerUUID, current));
+            return;
         }
+        if (!tameable.isTame()) {
+            return;
+        }
+
+        boolean current = tameable.isOrderedToSit();
+        Boolean previous = lastState.put(uuid, current);
+        if (previous != null && previous == current) {
+            return;
+        }
+        if (previous == null && !current) {
+            // Pierwsze spotkanie ze stojacym zwierzakiem to nie jest zmiana stanu.
+            return;
+        }
+
+        UUID ownerUUID = (tameable.getOwnerReference() != null) ? tameable.getOwnerReference().getUUID() : null;
+        if (ownerUUID == null) {
+            plugin.getLogger().warning("Failed to find owner for tamed animal with UUID: " + uuid);
+            return;
+        }
+
+        plugin.getServer().getPluginManager().callEvent(new PetSitOrStandEvent(entity, ownerUUID, current));
     }
 }

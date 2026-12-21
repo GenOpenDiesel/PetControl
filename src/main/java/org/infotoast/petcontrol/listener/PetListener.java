@@ -88,7 +88,8 @@ public class PetListener implements Listener {
                 RoamingAnimalEntry ent = PetControl.cacheManager.getRoamingAnimalFromUUID(entity.getUniqueId());
                 if (ent != null) {
                     // This needs to wait for the scoreboard teams to be created
-                    PetControl.plugin.getServer().getScheduler().runTask(PetControl.plugin, () -> createRoamingAnimalFromCacheEntry(entity, ent));
+                    // Folia: zamiana zwierzaka przez scheduler tej encji (watek jej regionu)
+                    entity.getScheduler().run(PetControl.plugin, task -> createRoamingAnimalFromCacheEntry(entity, ent), null);
                 } else {
                     // Check if animal is tamed and standing
                     if (entity instanceof TamableAnimal tamableAnimal && tamableAnimal.isTame() && !tamableAnimal.isOrderedToSit()) {

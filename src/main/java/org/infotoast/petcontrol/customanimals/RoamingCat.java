@@ -29,7 +29,6 @@ import net.minecraft.world.phys.AABB;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Entity;
 import org.bukkit.event.entity.EntityDropItemEvent;
-import org.bukkit.scheduler.BukkitScheduler;
 import org.infotoast.petcontrol.PetControl;
 import org.infotoast.petcontrol.cachefile.EntryType;
 import org.infotoast.petcontrol.customanimals.goal.RemainWithinRadiusGoal;
@@ -86,7 +85,6 @@ public class RoamingCat extends Cat {
         bEnt.addScoreboardTag("roaming");
         PetControl.cacheManager.removeByUUID(cat.getUUID(), EntryType.ROAMING);
         cat.remove(RemovalReason.DISCARDED);
-        BukkitScheduler scheduler = PetControl.plugin.getServer().getScheduler();
         return rcat;
     }
 

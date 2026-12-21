@@ -5,7 +5,7 @@ plugins {
 }
 
 group = 'org.infotoast'
-version = '4.6'
+version = '4.6.1'
 
 // Paper build we compile against. Bump these (and only these) when moving to a new MC release.
 ext.paperVersion = '26.1.2.build.74-stable'
@@ -55,6 +55,39 @@ runServer {
 tasks.register('printVersion') {
     def v = project.version.toString()
     doLast { println v }
+}
+
+// Jar pod Folie: ten sam build co jar Paper, tylko plugin.yml z dopisanym `folia-supported: true`.
+// Zip (a nie Jar), zeby MANIFEST.MF z oryginalnego jara przeszedl 1:1 (paperweight-mappings-namespace).
+def foliaPluginYml = layout.buildDirectory.file('folia/plugin.yml')
+tasks.register('foliaPluginYml') {
+    dependsOn tasks.named('processResources')
+    def src = layout.buildDirectory.file('resources/main/plugin.yml')
+    inputs.file(src)
+    outputs.file(foliaPluginYml)
+    doLast {
+        def out = foliaPluginYml.get().asFile
+        out.parentFile.mkdirs()
+        out.text = src.get().asFile.text.stripTrailing() + '\nfolia-supported: true\n'
+    }
+}
+
+tasks.register('foliaJar', Zip) {
+    dependsOn tasks.named('jar'), tasks.named('foliaPluginYml')
+    def mainJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    archiveBaseName = 'PetControl'
+    archiveVersion = project.version.toString()
+    archiveClassifier = 'folia'
+    archiveExtension = 'jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    from({ zipTree(mainJar) }) {
+        exclude 'plugin.yml'
+    }
+    from(foliaPluginYml)
+}
+
+tasks.named('assemble') {
+    dependsOn tasks.named('foliaJar')
 }
 
 // NOTE: there is deliberately no `dependsOn(reobfJar)` here.

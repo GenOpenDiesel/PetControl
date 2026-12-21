@@ -188,7 +188,7 @@ public class CacheFileManager {
         dirty = false;
         byte[] bytes = data.getBytes();
         if (plugin.isEnabled()) {
-            plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> writeBytes(bytes));
+            plugin.getServer().getAsyncScheduler().runNow(plugin, task -> writeBytes(bytes));
         } else {
             writeBytes(bytes);
         }

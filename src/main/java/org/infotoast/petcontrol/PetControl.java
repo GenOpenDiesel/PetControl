@@ -54,7 +54,8 @@ public final class PetControl extends JavaPlugin {
         petSitOrStandTracker.start();
         getServer().getPluginManager().registerEvents(new PetListener(), this);
         // Create scoreboard team for roaming animals
-        getServer().getScheduler().runTask(this, () -> {
+        // Folia: scoreboard to stan globalny -> scheduler regionu globalnego (na Paperze = glowny watek)
+        getServer().getGlobalRegionScheduler().run(this, task -> {
             scoreboardManager = getServer().getScoreboardManager();
             if (scoreboardManager.getMainScoreboard().getTeam("roaming") == null) {
                 roamingTeam = scoreboardManager.getMainScoreboard().registerNewTeam("roaming");
